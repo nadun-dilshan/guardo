@@ -4,6 +4,47 @@ All notable changes to **guardo** are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com), and this project adheres to
 [Semantic Versioning](https://semver.org).
 
+## [Unreleased] - Concurrency-safe limits and single-use guarantees
+
+### Security
+
+- Fixed a race condition that let **concurrent requests bypass the OTP attempt
+  limit, the OTP rate limits and single-use OTP consumption**. Each was a
+  read-then-write sequence over the store, so parallel requests all saw the same
+  state: far more than 5 guesses could be compared against one code, and one
+  valid code could be redeemed several times, each time issuing a session and
+  token pair. Affects deployments using `RedisStore` or any custom asynchronous
+  store. Reported by sarcassx.
+- Fixed the same race in **refresh-token rotation**: one refresh token sent in
+  parallel requests returned a new token pair to every request and never
+  triggered reuse detection. A refresh token is now redeemable at most once.
+- OAuth `state` is now consumed atomically, so concurrent callbacks carrying the
+  same `state` can't both proceed.
+
+### Added
+
+- Optional **`increment(key, ttlSeconds?)`** and **`getAndDelete(key)`** methods
+  on `StorageAdapter`, implemented by `MemoryStore` and `RedisStore`. Custom
+  adapters should implement both as single atomic operations; without them
+  guardo falls back to in-process locking (single process only) and logs a
+  warning.
+
+### Changed
+
+- `RedisStore` now requires its client to support **`eval`** (every ioredis
+  client does). Hand-rolled client wrappers need to expose it.
+- The rate limiter uses clock-aligned fixed windows with one counter key per
+  window (`ratelimit:<type>:<id>:<window>`). Limits and defaults are unchanged.
+- Redeeming the same refresh token in several requests at once is now treated
+  as reuse, the same as sequential reuse: the requests fail with
+  `REFRESH_TOKEN_REUSE` and all of the user's sessions are revoked, including
+  any session issued to one of those requests. Clients must not fire parallel
+  refreshes with one token.
+- `session.revoke()` now returns `Promise<boolean>` (`true` if this call revoked
+  the session) instead of `Promise<void>`.
+- After 5 failed attempts the attempt counter is kept until a new OTP is sent,
+  rather than cleared together with the code.
+
 ## [1.5.0] - Safer call signatures, test ergonomics & dependency security
 
 ### Added

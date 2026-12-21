@@ -14,6 +14,9 @@ import type { JwtModule } from "./jwt";
 import type { SessionModule } from "./session";
 import type { GuardoEventEmitter } from "./events";
 
+const REUSE_MESSAGE =
+  "Refresh token reuse detected. All sessions have been revoked. Please log in again.";
+
 export class AuthModule {
   constructor(
     private readonly otp: OtpModule,
@@ -97,7 +100,8 @@ export class AuthModule {
   /**
    * Exchange a valid refresh token for a fresh token pair.
    * Detects refresh token reuse - if the session is already revoked,
-   * ALL user sessions are invalidated (stolen token protection).
+   * ALL user sessions are invalidated (stolen token protection). This
+   * includes the same token being redeemed twice at the same time.
    */
   async refreshTokens(
     refreshToken: string
@@ -113,21 +117,23 @@ export class AuthModule {
 
     const sessionId = payload.sessionId as string | undefined;
     if (sessionId) {
-      const valid = await this.session.isValid(sessionId);
-      if (!valid) {
-        // Refresh token reuse detected - revoke all sessions for safety
+      // Rotation: revoke the old session atomically. Exactly one request can
+      // win this, so one refresh token yields at most one new token pair -
+      // a separate "is it valid?" check followed by a revoke would let
+      // concurrent requests all pass the check.
+      const rotated = await this.session.revoke(sessionId);
+      if (!rotated) {
+        // Refresh token reuse detected - revoke all sessions for safety.
+        // Flag first: a concurrent refresh that won the rotation may not have
+        // stored its new session yet, and must not keep it (see below).
+        await this.session.flagReuse(sessionId);
         this.events?.emit("token.reuse_detected", {
           userId: payload.sub,
           sessionId,
         });
         await this.session.revokeAll(payload.sub);
-        throw new AuthError(
-          "Refresh token reuse detected. All sessions have been revoked. Please log in again.",
-          "REFRESH_TOKEN_REUSE"
-        );
+        throw new AuthError(REUSE_MESSAGE, "REFRESH_TOKEN_REUSE");
       }
-      // Revoke old session (rotation)
-      await this.session.revoke(sessionId);
     }
 
     // Rebuild user from payload
@@ -138,6 +144,16 @@ export class AuthModule {
     };
 
     const newSession = await this.session.create(user.id);
+
+    // If the same token was replayed while this refresh was in flight, the
+    // replay's revokeAll() may have run before the new session existed. Either
+    // that revokeAll saw the new session, or this check sees the flag - so the
+    // new session never survives a detected reuse.
+    if (sessionId && (await this.session.isReuseFlagged(sessionId))) {
+      await this.session.revoke(newSession.sessionId);
+      throw new AuthError(REUSE_MESSAGE, "REFRESH_TOKEN_REUSE");
+    }
+
     const tokens = this.jwt.issueTokenPair(user, newSession.sessionId);
 
     this.events?.emit("token.refreshed", {

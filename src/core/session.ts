@@ -6,10 +6,13 @@
 import crypto from "node:crypto";
 import type { StorageAdapter, Session, SessionMeta } from "../types";
 import type { GuardoEventEmitter } from "./events";
+import { atomicGetAndDelete } from "./atomic";
 
 const SESSION_KEY = (sessionId: string) => `session:${sessionId}`;
 const USER_SESSIONS_KEY = (userId: string) => `user_sessions:${userId}:`;
 const ALL_SESSIONS_PREFIX = "session:";
+const REUSE_FLAG_KEY = (sessionId: string) => `session_reuse:${sessionId}`;
+const REUSE_FLAG_TTL = 60; // seconds - only needs to outlive an in-flight refresh
 
 export class SessionModule {
   constructor(
@@ -142,19 +145,31 @@ export class SessionModule {
 
   // ── Revoke ───────────────────────────────────────────────────
 
-  async revoke(sessionId: string): Promise<void> {
-    const session = await this.get(sessionId);
-    if (!session) return;
+  /**
+   * Revoke a single session.
+   * The removal is atomic: when several callers revoke the same session at
+   * once, exactly one of them gets `true`. Refresh-token rotation relies on
+   * this to let only one request redeem a given refresh token.
+   * @returns `true` if this call revoked the session, `false` if it was
+   *          already gone.
+   */
+  async revoke(sessionId: string): Promise<boolean> {
+    const raw = await atomicGetAndDelete(this.store, SESSION_KEY(sessionId));
+    if (raw === null) return false;
 
-    await this.store.delete(SESSION_KEY(sessionId));
-    await this.store.delete(
-      `${USER_SESSIONS_KEY(session.userId)}${sessionId}`
-    );
+    let userId: string | undefined;
+    try {
+      userId = (JSON.parse(raw) as Session).userId;
+    } catch {
+      /* corrupted record - the session key is gone, nothing to index */
+    }
 
-    this.events?.emit("session.revoked", {
-      sessionId,
-      userId: session.userId,
-    });
+    if (userId !== undefined) {
+      await this.store.delete(`${USER_SESSIONS_KEY(userId)}${sessionId}`);
+      this.events?.emit("session.revoked", { sessionId, userId });
+    }
+
+    return true;
   }
 
   async revokeAll(userId: string): Promise<number> {
@@ -171,6 +186,21 @@ export class SessionModule {
     }
 
     return count;
+  }
+
+  // ── Refresh-token reuse flag ─────────────────────────────────
+  // Lets a refresh that is still in flight learn that its token was replayed
+  // by a concurrent request, so the session it just created does not outlive
+  // the "revoke everything" response to that replay.
+
+  /** Record that the refresh token of an already-revoked session was replayed. */
+  async flagReuse(sessionId: string): Promise<void> {
+    await this.store.set(REUSE_FLAG_KEY(sessionId), "1", REUSE_FLAG_TTL);
+  }
+
+  /** Whether `flagReuse` was recently called for this session. */
+  async isReuseFlagged(sessionId: string): Promise<boolean> {
+    return (await this.store.get(REUSE_FLAG_KEY(sessionId))) !== null;
   }
 
   // ── Validate ─────────────────────────────────────────────────

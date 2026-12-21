@@ -21,6 +21,7 @@ import type {
 import type { SessionModule } from "./session";
 import type { JwtModule } from "./jwt";
 import type { GuardoEventEmitter } from "./events";
+import { atomicGetAndDelete } from "./atomic";
 
 const STATE_KEY = (state: string) => `oauth_state:${state}`;
 const DEFAULT_STATE_TTL = 600; // 10 minutes
@@ -163,7 +164,9 @@ export class OAuthModule {
       );
     }
 
-    const raw = await this.store.get(STATE_KEY(state));
+    // State is single-use - consume it atomically, before doing any network
+    // work, so concurrent callbacks carrying the same state can't both pass.
+    const raw = await atomicGetAndDelete(this.store, STATE_KEY(state));
     if (!raw) {
       this.fail(providerId, "Invalid or expired state");
       throw new OAuthError(
@@ -171,8 +174,6 @@ export class OAuthModule {
         "OAUTH_STATE_INVALID"
       );
     }
-    // State is single-use - consume it before doing any network work.
-    await this.store.delete(STATE_KEY(state));
 
     let stored: StoredState;
     try {

@@ -1,9 +1,10 @@
 // ─────────────────────────────────────────────────────────────
 //  guardo  ·  core/ratelimit.ts
-//  Sliding-window rate limiter - per-identifier AND per-IP.
+//  Fixed-window rate limiter - per-identifier AND per-IP.
 // ─────────────────────────────────────────────────────────────
 
 import type { StorageAdapter, RateLimitRule } from "../types";
+import { atomicIncrement } from "./atomic";
 
 export class RateLimiter {
   constructor(
@@ -21,37 +22,22 @@ export class RateLimiter {
     identifier: string,
     rule: RateLimitRule
   ): Promise<{ allowed: boolean; remaining: number; resetInSeconds: number }> {
-    const key = `ratelimit:${prefix}:${identifier}`;
-    const raw = await this.store.get(key);
+    // Each window gets its own counter key, so one atomic increment both
+    // counts the request and decides it. A read-then-write here would let
+    // concurrent requests all see the same count and slip past the limit.
     const now = Date.now();
+    const windowMs = Math.max(1, rule.windowSeconds) * 1000;
+    const windowIndex = Math.floor(now / windowMs);
+    const key = `ratelimit:${prefix}:${identifier}:${windowIndex}`;
 
-    interface Window {
-      count: number;
-      windowStart: number;
-    }
+    const count = await atomicIncrement(this.store, key, rule.windowSeconds);
 
-    let window: Window = { count: 0, windowStart: now };
-
-    if (raw) {
-      try {
-        window = JSON.parse(raw) as Window;
-      } catch {
-        /* corrupted entry - reset */
-      }
-    }
-
-    const elapsed = (now - window.windowStart) / 1000;
-    if (elapsed >= rule.windowSeconds) {
-      window = { count: 0, windowStart: now };
-    }
-
-    window.count += 1;
-    const ttl = rule.windowSeconds - Math.floor(elapsed);
-    await this.store.set(key, JSON.stringify(window), rule.windowSeconds);
-
-    const allowed = window.count <= rule.max;
-    const remaining = Math.max(0, rule.max - window.count);
-    const resetInSeconds = ttl;
+    const allowed = count <= rule.max;
+    const remaining = Math.max(0, rule.max - count);
+    const resetInSeconds = Math.max(
+      1,
+      Math.ceil(((windowIndex + 1) * windowMs - now) / 1000)
+    );
 
     return { allowed, remaining, resetInSeconds };
   }

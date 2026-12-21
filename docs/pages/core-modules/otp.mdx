@@ -67,7 +67,9 @@ async verify(opts: VerifyOtpOptions): Promise<VerifyOtpResult>
 ```
 
 Verifies the user-entered OTP. Consumes it on success (one-time use). After 5
-failed attempts the OTP is automatically invalidated. Unlike `loginWithOtp`,
+failed attempts the OTP is automatically invalidated. Both guarantees hold for
+requests sent in parallel: at most 5 guesses are ever compared against a code,
+and a correct code is accepted once. Unlike `loginWithOtp`,
 this method **does not throw** - it returns a result object.
 
 ```ts
