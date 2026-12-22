@@ -9,7 +9,7 @@ import { Callout } from "nextra/components";
 All notable changes to guardo. Follows the
 [Keep a Changelog](https://keepachangelog.com) format.
 
-## Unreleased - Concurrency-safe limits and single-use guarantees
+## 1.5.1 - Concurrency-safe limits and single-use guarantees
 
 **Security**
 
@@ -17,7 +17,8 @@ All notable changes to guardo. Follows the
   limit, the OTP rate limits and single-use OTP consumption**. Parallel requests
   could have far more than 5 guesses compared against one code, and one valid
   code could be redeemed several times. Affects deployments using `RedisStore`
-  or any custom asynchronous store. Reported by sarcassx.
+  or any custom asynchronous store. Advisory **GHSA-55x7-xv8v-9rhc**. Reported
+  by sarcassx.
 - Fixed the same race in **refresh-token rotation** - a refresh token is now
   redeemable at most once, and parallel reuse triggers reuse detection.
 - OAuth `state` is now consumed atomically.

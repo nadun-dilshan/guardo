@@ -4,7 +4,7 @@ All notable changes to **guardo** are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com), and this project adheres to
 [Semantic Versioning](https://semver.org).
 
-## [Unreleased] - Concurrency-safe limits and single-use guarantees
+## [1.5.1] - Concurrency-safe limits and single-use guarantees
 
 ### Security
 
@@ -14,7 +14,7 @@ All notable changes to **guardo** are documented here. The format is based on
   state: far more than 5 guesses could be compared against one code, and one
   valid code could be redeemed several times, each time issuing a session and
   token pair. Affects deployments using `RedisStore` or any custom asynchronous
-  store. Reported by sarcassx.
+  store. Advisory **GHSA-55x7-xv8v-9rhc**. Reported by sarcassx.
 - Fixed the same race in **refresh-token rotation**: one refresh token sent in
   parallel requests returned a new token pair to every request and never
   triggered reuse detection. A refresh token is now redeemable at most once.
