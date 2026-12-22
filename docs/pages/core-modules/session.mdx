@@ -24,14 +24,19 @@ const sessions = await auth.session.list(userId);
 // Touch: update lastActiveAt (called automatically by middleware)
 await auth.session.touch("sess_abc123");
 
-// Revoke one session
-await auth.session.revoke("sess_abc123");
+// Revoke one session → true if this call revoked it, false if already gone
+const revoked = await auth.session.revoke("sess_abc123");
 
 // Revoke all sessions for a user → returns count
 const n = await auth.session.revokeAll(userId);
 
-// Check validity (used internally for refresh-token reuse detection)
+// Check validity
 const ok = await auth.session.isValid("sess_abc123");
+
+// Internal helpers used by refresh-token reuse detection - you don't need to
+// call these yourself.
+await auth.session.flagReuse("sess_abc123");
+const replayed = await auth.session.isReuseFlagged("sess_abc123");
 ```
 
 ## `session.listAll(opts)`

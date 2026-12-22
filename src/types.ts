@@ -151,6 +151,26 @@ export interface StorageAdapter {
   delete(key: string): Promise<void>;
   /** Return all keys that start with the given prefix */
   keys(prefix: string): Promise<string[]>;
+  /**
+   * Atomically add 1 to an integer counter and return the new value. A missing
+   * (or expired) key counts as 0. `ttlSeconds` applies only when this call
+   * creates the key - later increments must not extend the expiry.
+   *
+   * Optional, but required for the attempt limit and rate limits to hold
+   * across multiple server instances. Without it guardo falls back to
+   * in-process locking, which only protects a single process.
+   */
+  increment?(key: string, ttlSeconds?: number): Promise<number>;
+  /**
+   * Atomically read a key and delete it, returning the value it held (or
+   * `null` if missing/expired). Of several concurrent callers, exactly one
+   * may receive the value.
+   *
+   * Optional, but required for single-use OTPs, refresh-token rotation and
+   * OAuth `state` to hold across multiple server instances. Without it guardo
+   * falls back to in-process locking, which only protects a single process.
+   */
+  getAndDelete?(key: string): Promise<string | null>;
 }
 
 // ── Notifier ──────────────────────────────────────────────────

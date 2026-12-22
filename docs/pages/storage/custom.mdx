@@ -25,6 +25,14 @@ class MongoStore implements StorageAdapter {
   async keys(prefix: string): Promise<string[]> {
     /* ... */
   }
+
+  // Atomic operations - implement both for production use (see below).
+  async increment(key: string, ttlSeconds?: number): Promise<number> {
+    /* ... */
+  }
+  async getAndDelete(key: string): Promise<string | null> {
+    /* ... */
+  }
 }
 ```
 
@@ -36,9 +44,35 @@ class MongoStore implements StorageAdapter {
 | `get` | `(key) => Promise<string \| null>` | Return the value or `null` if missing/expired. |
 | `delete` | `(key) => Promise<void>` | Remove a key. |
 | `keys` | `(prefix) => Promise<string[]>` | Return every key starting with `prefix`. |
+| `increment` | `(key, ttlSeconds?) => Promise<number>` | **Atomically** add 1 to a counter and return the new value. A missing key counts as 0. Apply `ttlSeconds` only when the call creates the key. |
+| `getAndDelete` | `(key) => Promise<string \| null>` | **Atomically** read a key and delete it. Of several concurrent callers, exactly one may receive the value. |
 
 <Callout type="warning">
   Honour `ttlSeconds` - guardo relies on it to expire OTPs, sessions, and
   rate-limit windows. If your backend can't expire keys natively, track expiry
   yourself and filter it out in `get` and `keys`.
 </Callout>
+
+## Atomic operations
+
+`increment` and `getAndDelete` are optional in the type, so adapters written for
+earlier versions keep compiling. Implement both anyway: guardo's attempt limit,
+rate limits, single-use OTPs, refresh-token rotation and OAuth `state` all
+depend on them when requests arrive at the same time.
+
+<Callout type="error">
+  Without these two methods guardo falls back to in-process locking and logs a
+  warning. That fallback only protects a **single process**. With more than one
+  server instance, concurrent requests can bypass the attempt limit and rate
+  limits and redeem one OTP or refresh token several times.
+</Callout>
+
+Each method must be a single atomic operation in your database - not a read
+followed by a write. For example:
+
+| Backend | `increment` | `getAndDelete` |
+|---------|-------------|----------------|
+| Redis | Lua script: `INCR`, then `EXPIRE` when the result is 1 | `GETDEL`, or a Lua script doing `GET` + `DEL` |
+| PostgreSQL | `INSERT ... ON CONFLICT DO UPDATE SET n = n + 1 RETURNING n` | `DELETE ... RETURNING value` |
+| MongoDB | `findOneAndUpdate` with `$inc` and `upsert` | `findOneAndDelete` |
+| DynamoDB | `UpdateItem` with `ADD` and `ReturnValues` | `DeleteItem` with `ReturnValues: ALL_OLD` |

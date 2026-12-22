@@ -68,6 +68,12 @@ const { accessToken, refreshToken, sessionId } =
   it by forcing a fresh login.
 </Callout>
 
+A refresh token can be redeemed exactly once. Sending the same token in several
+requests at the same time counts as reuse: all of the user's sessions are
+revoked, including any session issued to one of those requests. Make sure your
+client never fires two refreshes with the same token in parallel (for example
+from two browser tabs) - share a single in-flight refresh instead.
+
 ## `auth.logout(sessionId)`
 
 ```

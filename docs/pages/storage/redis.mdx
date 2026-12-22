@@ -18,4 +18,8 @@ const auth = createAuth({ jwt: { secret: "..." }, store });
 ```
 
 `RedisStore` accepts any client implementing the small subset of the ioredis API
-it uses (`set`, `get`, `del`, `keys`), so compatible clients work too.
+it uses (`set`, `get`, `del`, `keys`, `eval`), so compatible clients work too.
+
+Counters and single-use values (attempt limits, rate limits, OTP consumption,
+refresh-token rotation) run as short Lua scripts through `eval`, so they are
+atomic across every server instance sharing the database.

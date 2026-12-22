@@ -22,6 +22,10 @@ import { Callout } from "nextra/components";
   the old one.
 - **Refresh-token reuse detection** - replaying a revoked refresh token revokes
   **all** of the user's sessions.
+- **Safe under concurrency** - attempt counting, rate limiting, OTP consumption,
+  refresh-token rotation and OAuth `state` use atomic store operations, so
+  sending requests in parallel can't bypass a limit or redeem a code or token
+  twice.
 - **TTL-bound sessions** - sessions expire automatically in line with the refresh
   token lifetime.
 - **httpOnly cookie option** - keep tokens out of JS-readable storage with
@@ -33,6 +37,9 @@ import { Callout } from "nextra/components";
   secret manager in production.
 - Use the [Redis store](/storage/redis) in production so sessions and rate
   limits are shared across instances.
+- If you write a [custom store](/storage/custom), implement `increment` and
+  `getAndDelete` atomically. Without them the limits and single-use guarantees
+  only hold within a single process.
 - Pass `ip` to `otp.send()` to enable per-IP rate limiting.
 - Wire up the [`token.reuse_detected`](/events) event to alert on stolen tokens.
 - Serve over HTTPS and keep `cookies.secure: true`.

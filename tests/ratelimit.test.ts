@@ -1,6 +1,6 @@
 // ─────────────────────────────────────────────────────────────
 //  guardo  ·  tests/ratelimit.test.ts
-//  Sliding-window limits, per-identifier AND per-IP, with reset.
+//  Fixed-window limits, per-identifier AND per-IP, with reset.
 // ─────────────────────────────────────────────────────────────
 
 import { RateLimiter } from "../src/core/ratelimit";

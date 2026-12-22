@@ -14,6 +14,7 @@ import type {
 } from "../types";
 import type { RateLimiter } from "./ratelimit";
 import type { GuardoEventEmitter } from "./events";
+import { atomicIncrement, atomicGetAndDelete } from "./atomic";
 
 interface OtpModuleOptions {
   length: number;
@@ -60,6 +61,13 @@ export class OtpModule {
     return crypto.createHash("sha256").update(otp).digest("hex");
   }
 
+  /** Timing-safe comparison of two SHA-256 hex digests. */
+  private matches(a: string, b: string): boolean {
+    const bufA = Buffer.from(a);
+    const bufB = Buffer.from(b);
+    return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+  }
+
   /**
    * Generate and send a fresh OTP to the identifier.
    * Supports per-identifier and per-IP rate limiting.
@@ -104,7 +112,8 @@ export class OtpModule {
 
   /**
    * Verify the OTP entered by the user.
-   * Consumes the OTP on success (one-time use).
+   * Consumes the OTP on success (one-time use). The attempt count and the
+   * consumption are atomic, so both hold under concurrent requests.
    */
   async verify(opts: VerifyOtpOptions): Promise<VerifyOtpResult> {
     const { identifier, otp } = opts;
@@ -136,13 +145,18 @@ export class OtpModule {
       };
     }
 
-    const rawAttempts = await this.store.get(ATTEMPTS_KEY(identifier));
-    const attempts = rawAttempts ? parseInt(rawAttempts, 10) + 1 : 1;
-    await this.store.set(ATTEMPTS_KEY(identifier), String(attempts), this.expiry);
+    // Count this attempt atomically BEFORE comparing. Concurrent requests each
+    // get a distinct number, so at most MAX_ATTEMPTS of them reach the compare.
+    const attempts = await atomicIncrement(
+      this.store,
+      ATTEMPTS_KEY(identifier),
+      this.expiry
+    );
 
     if (attempts > MAX_ATTEMPTS) {
+      // The counter is deliberately left in place: requests that already read
+      // the hash above must keep seeing an exhausted budget. send() resets it.
       await this.store.delete(KEY(identifier));
-      await this.store.delete(ATTEMPTS_KEY(identifier));
       this.events?.emit("otp.failed", { identifier, reason: "Max attempts exceeded" });
       return {
         success: false,
@@ -153,7 +167,7 @@ export class OtpModule {
     }
 
     const hashed = this.hash(otp.trim());
-    if (!crypto.timingSafeEqual(Buffer.from(hashed), Buffer.from(stored))) {
+    if (!this.matches(hashed, stored)) {
       const remaining = MAX_ATTEMPTS - attempts;
       this.events?.emit("otp.failed", {
         identifier,
@@ -168,8 +182,20 @@ export class OtpModule {
       };
     }
 
-    // ✅ Success - consume OTP
-    await this.store.delete(KEY(identifier));
+    // ✅ Correct code - consume it atomically. Only the one request that
+    // actually removes this exact hash may succeed; a concurrent request with
+    // the same code finds it gone (or replaced by a newer code).
+    const consumed = await atomicGetAndDelete(this.store, KEY(identifier));
+    if (consumed === null || !this.matches(hashed, consumed)) {
+      this.events?.emit("otp.failed", { identifier, reason: "OTP already used" });
+      return {
+        success: false,
+        verified: false,
+        error: "OTP expired or not found. Request a new code.",
+        code: "OTP_EXPIRED",
+      };
+    }
+
     await this.store.delete(ATTEMPTS_KEY(identifier));
 
     this.events?.emit("otp.verified", { identifier });

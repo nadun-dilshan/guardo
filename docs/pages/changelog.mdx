@@ -9,6 +9,36 @@ import { Callout } from "nextra/components";
 All notable changes to guardo. Follows the
 [Keep a Changelog](https://keepachangelog.com) format.
 
+## Unreleased - Concurrency-safe limits and single-use guarantees
+
+**Security**
+
+- Fixed a race condition that let **concurrent requests bypass the OTP attempt
+  limit, the OTP rate limits and single-use OTP consumption**. Parallel requests
+  could have far more than 5 guesses compared against one code, and one valid
+  code could be redeemed several times. Affects deployments using `RedisStore`
+  or any custom asynchronous store. Reported by sarcassx.
+- Fixed the same race in **refresh-token rotation** - a refresh token is now
+  redeemable at most once, and parallel reuse triggers reuse detection.
+- OAuth `state` is now consumed atomically.
+
+**Added**
+
+- Optional **`increment`** and **`getAndDelete`** methods on `StorageAdapter`,
+  implemented by `MemoryStore` and `RedisStore`. Custom adapters should
+  implement both - see [Custom Store](/storage/custom).
+
+**Changed**
+
+- `RedisStore` now requires its client to support `eval` (every ioredis client
+  does).
+- The rate limiter uses clock-aligned fixed windows. Limits and defaults are
+  unchanged.
+- Redeeming one refresh token in several requests at once is now treated as
+  reuse: the requests fail with `REFRESH_TOKEN_REUSE` and all of the user's
+  sessions are revoked. See [Auth](/core-modules/auth).
+- `session.revoke()` now returns `Promise<boolean>`.
+
 ## 1.5.0 - Safer call signatures, test ergonomics & dependency security
 
 **Added**

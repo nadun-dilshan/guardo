@@ -27,7 +27,7 @@
 | **Next.js Middleware** | Edge-compatible + App Router route wrappers |
 | **Pluggable Storage** | In-memory (dev) or Redis (prod) out of the box |
 | **Pluggable Notifier** | Console (dev), or wire in any email/SMS provider |
-| **Rate Limiting** | Per-identifier sliding-window limits on OTP flows |
+| **Rate Limiting** | Per-identifier and per-IP fixed-window limits on OTP flows |
 | **Security** | Hashed OTP storage, timing-safe comparison, attempt limits |
 
 ---
@@ -352,8 +352,17 @@ class MongoStore implements StorageAdapter {
   async get(key: string): Promise<string | null> { /* ... */ }
   async delete(key: string) { /* ... */ }
   async keys(prefix: string): Promise<string[]> { /* ... */ }
+
+  // Atomic operations - implement both for production use
+  async increment(key: string, ttlSeconds?: number): Promise<number> { /* ... */ }
+  async getAndDelete(key: string): Promise<string | null> { /* ... */ }
 }
 ```
+
+`increment` and `getAndDelete` must each be a single atomic operation in your
+database. They are optional in the type, but without them guardo falls back to
+in-process locking, so attempt limits, rate limits and single-use guarantees
+only hold within one process. `MemoryStore` and `RedisStore` implement both.
 
 ---
 
@@ -451,7 +460,11 @@ try {
 - OTP comparison uses `crypto.timingSafeEqual` to prevent timing attacks
 - Each OTP is **single-use** - consumed on successful verification
 - After **5 failed attempts**, the OTP is automatically invalidated
-- Refresh token **rotation** - new session on every refresh
+- Refresh token **rotation** - new session on every refresh; a refresh token
+  can be redeemed once, and reuse (sequential or parallel) revokes all of the
+  user's sessions
+- Limits and single-use guarantees are **atomic** - parallel requests can't
+  bypass the attempt limit or rate limits, or redeem a code or token twice
 - Sessions are **TTL-bound** and expire with the refresh token
 - OAuth uses single-use **CSRF `state`** and **PKCE** (S256) where supported
 
