@@ -514,6 +514,10 @@ no manual version editing required. (Requires the `NPM_TOKEN` repo secret.)
 The docs site deploys automatically to GitHub Pages on every push to `main` that
 touches `docs/`.
 
+## Reporting a vulnerability
+
+Please report security issues privately - see [SECURITY.md](./SECURITY.md).
+
 ## Contributing
 
 Issues and PRs welcome! See the [GitHub repo](https://github.com/nadun-dilshan/guardo) to get started.
